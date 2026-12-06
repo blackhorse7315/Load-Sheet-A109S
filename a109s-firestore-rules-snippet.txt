@@ -1,0 +1,26 @@
+// Merge these two match blocks WITHIN existing match /databases/{database}/documents.
+// DO NOT replace the shared twa-ecrew Firestore rules. Ensure no broader wildcard
+// grants access to these paths: overlapping allow rules are ORed.
+// a109sProfiles/{uid}: own registration profile. name/license/email strings.
+// a109sAdmins/{uid}: console-only provisioning; { enabled: true }.
+// Admin additionally uses the reserved Firebase Auth email a109s-admin@twa-ecrew.invalid.
+match /a109sProfiles/{uid} {
+  function ownsProfile() {
+    return request.auth != null && request.auth.uid == uid;
+  }
+  function validProfile(data) {
+    return data.keys().hasAll(['name','license','email'])
+      && data.keys().hasOnly(['name','license','email'])
+      && data.name is string && data.name.size() > 0 && data.name.size() <= 160
+      && data.license is string && data.license.size() > 0 && data.license.size() <= 48
+      && data.email is string && data.email == request.auth.token.email
+      && data.email != 'a109s-admin@twa-ecrew.invalid';
+  }
+  allow get: if ownsProfile();
+  allow create: if ownsProfile() && validProfile(request.resource.data);
+  allow list, update, delete: if false;
+}
+match /a109sAdmins/{uid} {
+  allow get: if request.auth != null && request.auth.uid == uid;
+  allow list, create, update, delete: if false;
+}

@@ -33,6 +33,19 @@ service cloud.firestore {
     allow get: if request.auth != null && request.auth.uid == uid;
     allow list, create, update, delete: if false;
   }
+  // PDF format metadata: shared read for crew, admin-only writes.
+  match /a109sData/pdfSettings {
+    function validPdfSettings(d) {
+      return d.keys().hasAll(['formNo','updatedAt']) &&
+        d.keys().hasOnly(['formNo','updatedAt']) &&
+        d.formNo is string && d.formNo.size() >= 1 && d.formNo.size() <= 48 &&
+        d.formNo.matches('^[A-Za-z0-9][A-Za-z0-9 ./_-]*$') &&
+        d.updatedAt == request.time;
+    }
+    allow get: if member();
+    allow create, update: if admin() && validPdfSettings(request.resource.data);
+    allow list, delete: if false;
+  }
   match /a109sData/archive/sheets/{id} {
     function validSheet(d) {
       return d.keys().hasAll(['payload','ownerUid','creator','version','updatedAt']) &&

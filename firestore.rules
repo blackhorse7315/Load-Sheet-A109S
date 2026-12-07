@@ -1,0 +1,76 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  // Preserve existing legacy behavior except protected A109S collections.
+  match /{collection}/{document=**} {
+    allow read, write: if collection != 'a109sProfiles' && collection != 'a109sAdmins' && collection != 'a109sData';
+  }
+  function admin() {
+    return request.auth != null && request.auth.token.email == 'a109s-admin@twa-ecrew.invalid' &&
+      exists(/databases/$(database)/documents/a109sAdmins/$(request.auth.uid)) &&
+      get(/databases/$(database)/documents/a109sAdmins/$(request.auth.uid)).data.enabled == true;
+  }
+  function crew() {
+    return request.auth != null && request.auth.token.email_verified == true &&
+      request.auth.token.email != 'a109s-admin@twa-ecrew.invalid' &&
+      exists(/databases/$(database)/documents/a109sProfiles/$(request.auth.uid));
+  }
+  function member() { return admin() || crew(); }
+  match /a109sProfiles/{uid} {
+    function ownsProfile() { return request.auth != null && request.auth.uid == uid; }
+    function validProfile(data) {
+      return data.keys().hasAll(['name','license','email']) && data.keys().hasOnly(['name','license','email']) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 160 &&
+        data.license is string && data.license.size() > 0 && data.license.size() <= 48 &&
+        data.email is string && data.email == request.auth.token.email &&
+        data.email != 'a109s-admin@twa-ecrew.invalid';
+    }
+    allow get: if ownsProfile();
+    allow create: if ownsProfile() && validProfile(request.resource.data);
+    allow list, update, delete: if false;
+  }
+  match /a109sAdmins/{uid} {
+    allow get: if request.auth != null && request.auth.uid == uid;
+    allow list, create, update, delete: if false;
+  }
+  match /a109sData/archive/sheets/{id} {
+    function validSheet(d) {
+      return d.keys().hasAll(['payload','ownerUid','creator','version','updatedAt']) &&
+        d.keys().hasOnly(['payload','ownerUid','creator','version','updatedAt']) &&
+        d.payload is string && d.payload.size() > 0 && d.payload.size() <= 300000 &&
+        d.ownerUid is string && d.creator is string && d.creator.size() > 0 && d.creator.size() <= 160 &&
+        d.version is int && d.version > 0 && d.updatedAt == request.time;
+    }
+    function ownsSheet() { return member() && (admin() || resource.data.ownerUid == request.auth.uid); }
+    allow get, list: if member();
+    allow create: if member() && validSheet(request.resource.data) &&
+      request.resource.data.ownerUid == request.auth.uid && request.resource.data.version == 1;
+    allow update: if ownsSheet() && validSheet(request.resource.data) &&
+      request.resource.data.ownerUid == resource.data.ownerUid &&
+      request.resource.data.creator == resource.data.creator &&
+      request.resource.data.version == resource.data.version + 1;
+    allow delete: if ownsSheet();
+  }
+  match /a109sData/directory/entries/{id} {
+    function validEntry(d) {
+      return d.keys().hasAll(['role','name','license']) && d.keys().hasOnly(['role','name','license']) &&
+        d.role in ['pic','sic','eob','customer'] && d.name is string && d.name.size() > 0 && d.name.size() <= 160 &&
+        d.license is string && d.license.size() <= 48;
+    }
+    allow get, list: if member();
+    allow create, update: if admin() && validEntry(request.resource.data);
+    allow delete: if admin();
+  }
+  match /a109sData/directory/signatures/{id} {
+    function validSignature(d) {
+      return d.keys().hasAll(['name','ownerEmail','image']) && d.keys().hasOnly(['name','ownerEmail','image']) &&
+        d.name is string && d.name.size() > 0 && d.name.size() <= 160 &&
+        d.ownerEmail is string && d.ownerEmail.size() <= 254 &&
+        d.image is string && d.image.size() <= 450000 && d.image.matches('^data:image/png;base64,[A-Za-z0-9+/=]+$');
+    }
+    allow get, list: if admin() || (crew() && resource.data.ownerEmail == request.auth.token.email);
+    allow create, update: if admin() && validSignature(request.resource.data);
+    allow delete: if admin();
+  }
+ }
+}
